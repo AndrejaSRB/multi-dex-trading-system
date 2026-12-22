@@ -1,8 +1,14 @@
 # Multi-DEX Trading System Architecture
 
-This repository documents how I design and build high-performance frontend systems for decentralized trading platforms.
+[![CI](https://github.com/AndrejaSRB/multi-dex-trading-system/actions/workflows/ci.yml/badge.svg)](https://github.com/AndrejaSRB/multi-dex-trading-system/actions/workflows/ci.yml)
+![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
+![License: MIT](https://img.shields.io/badge/License-MIT-green)
 
-It focuses on real-world constraints:
+How I design real-time frontends that connect to multiple trading backends: streaming WebSocket data, recovery after dropped connections, and pluggable adapters so a new backend plugs in without touching the UI.
+
+**See it running:** [Live demo](https://defi-terminal-seven.vercel.app/) · [Source (Tegra)](https://github.com/AndrejaSRB/defi-terminal)
+
+This repository distills that system into design docs, diagrams, and small tested examples. It focuses on real-world constraints:
 - Multi-DEX integration (HyperLiquid, Solana, EVM)
 - Real-time data pipelines (WebSockets)
 - Unreliable connections and reconciliation
@@ -57,7 +63,49 @@ Relevant for engineers building trading systems, frontend devs working with WebS
 
 Hexagonal (Ports & Adapters). One interface per DEX, zero shared code changes to add a new exchange.
 
-<img src="diagrams/architecture-overview.png" alt="Architecture Overview" width="600" />
+```mermaid
+%%{init: {'theme': 'dark'}}%%
+flowchart TB
+    subgraph Backends["Exchanges"]
+        A["DEX A<br/>WS + REST"]
+        B["DEX B<br/>WS + REST"]
+    end
+
+    subgraph Services["Services: transport, framework-agnostic"]
+        Proxy["WS proxy<br/>(one client interface)"]
+        Single["Single-connection client<br/>all channels on one socket"]
+        Multi["Multi-stream client<br/>one socket per channel"]
+        Life["heartbeat · backoff<br/>online/offline · visibility<br/>cache · send queue"]
+    end
+
+    subgraph Adapters["Normalizer: adapters behind one port"]
+        Port{{"DexNormalizer port<br/>+ ProtocolHooks"}}
+        AdA["DEX A adapter"]
+        AdB["DEX B adapter"]
+    end
+
+    subgraph App["React app"]
+        Hooks["Hooks: subscribe,<br/>reconcile on reconnect"]
+        Atoms["Atoms: raw state"]
+        UI["UI: render only"]
+    end
+
+    A <--> Single
+    B <--> Multi
+    Single --- Proxy
+    Multi --- Proxy
+    Life -.- Single
+    Life -.- Multi
+
+    AdA --> Port
+    AdB --> Port
+    Port -. "wire format" .-> Proxy
+
+    Proxy -- "messages" --> Hooks
+    Port -- "parse · format · REST" --> Hooks
+    Hooks -- "writes + reconnect snapshots (REST)" --> Backends
+    Hooks --> Atoms --> UI
+```
 
 Each layer has strict boundaries. Services and normalizers are framework-agnostic. Atoms store raw data. Hooks orchestrate. UI renders. If logic is in the wrong layer, it moves downward.
 
@@ -112,19 +160,25 @@ Phantom agent pattern: user signs once, agent signs all trades. Auto chain switc
 ## Multi-DEX Abstraction
 
 ```typescript
+// Read side: market data + protocol (excerpt, see examples/dex-adapter/normalizer.ts)
 interface DexNormalizer {
-  channels: { prices(), orderBook(coin), positions(address) }
-  parseOrderBook(raw): OrderBook
-  formatPrice(value, coin): string
-  channelKey(descriptor): string
-  formatSubscribe(descriptor): object
-  parseMessage(raw): { channel, payload }
+  channels: {
+    prices(): ChannelDescriptor;
+    orderBook(coin: string): ChannelDescriptor;
+    userPositions(address: string): ChannelDescriptor;
+  };
+  channelKey(descriptor: ChannelDescriptor): string;
+  formatSubscribe(descriptor: ChannelDescriptor): object;
+  parseWsMessage(raw: unknown): { channel: string; payload: unknown } | null;
+  parseOrderBook(raw: unknown): OrderBook;
+  formatPrice(value: number, coin: string): string;
 }
 
+// Write side: execution over REST
 interface DexExchange {
-  placeOrder(params): Promise<OrderResult>
-  cancelOrder(params): Promise<void>
-  modifyOrder(params): Promise<OrderResult>
+  placeOrder(params: PlaceOrderParams): Promise<OrderResult>;
+  cancelOrder(params: CancelOrderParams): Promise<void>;
+  modifyOrder(params: ModifyOrderParams): Promise<OrderResult>;
 }
 ```
 
@@ -140,7 +194,7 @@ UI doesn't know which DEX is active. Hooks call normalizer methods. Normalizer d
 - **AbortController on reconnect fetches** - cancel stale in-flight REST requests
 - **Pure state layer outside React** - framework-agnostic state machine for orchestration
 - **Better observability** - structured WS lifecycle logging, reconnect metrics, per-channel latency
-- **Formal protocol testing** - mock WS server for reconnect, message ordering, stale data scenarios
+- **Integration-level protocol testing** - reconnect logic is unit-tested against a fake socket; next step is a mock WS server for message ordering and stale-data scenarios
 
 ---
 
@@ -151,8 +205,32 @@ Stripped-down implementations showing core patterns. Focused, readable in 2-3 mi
 - **[WebSocket Client](examples/websocket-client/)** - protocol-agnostic client with reconnect and per-channel callbacks
 - **[DEX Adapter](examples/dex-adapter/)** - `DexNormalizer` interface + mock implementation
 
+### Tests
+
+WebSockets have no delivery guarantees, so the code most likely to fail silently is the recovery path. [`trading-ws.test.ts`](examples/websocket-client/trading-ws.test.ts) runs the client against a fake socket and fake timers, with the mock adapter supplying the protocol:
+
+- Reconciliation fires exactly once per reconnect, never on first connect, manual disconnect, or a normal close
+- Every channel is resubscribed before reconciliation starts, so no update falls between snapshot and stream
+- A silent connection is caught by the heartbeat and recovered
+- Backoff doubles, caps at 30s, resets on success, and gives up after 10 attempts
+- Adapter-parsed messages route to the right subscribers after a reconnect
+
+```bash
+bun install
+bun run test       # vitest
+bun run typecheck  # tsc --strict
+```
+
+The production suite, including order book snapshot + delta reconciliation, lives in [Tegra](https://github.com/AndrejaSRB/defi-terminal#testing).
+
 ---
 
 ## Technologies
 
 TypeScript, React, Jotai, WebSocket, EIP-712, Viem, Tailwind CSS
+
+---
+
+## License
+
+[MIT](LICENSE)

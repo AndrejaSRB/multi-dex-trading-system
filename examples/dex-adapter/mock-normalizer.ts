@@ -49,10 +49,13 @@ export const mockNormalizer: DexNormalizer = {
 		return { action: 'unsubscribe', channel: descriptor };
 	},
 
+	// Must return the same key channelKey() built at subscribe time,
+	// otherwise the message never reaches its subscribers.
 	parseWsMessage(raw: unknown) {
-		const msg = raw as { type?: string; data?: unknown };
-		if (!msg.type || !msg.data) return null;
-		return { channel: msg.type, payload: msg.data };
+		const msg = raw as { type?: string; coin?: string; user?: string; data?: unknown };
+		if (!msg.type || msg.data === undefined) return null;
+		const { data, ...descriptor } = msg;
+		return { channel: mockNormalizer.channelKey(descriptor), payload: data };
 	},
 
 	deserialize: (data: unknown) =>

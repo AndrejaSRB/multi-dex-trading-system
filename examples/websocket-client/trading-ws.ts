@@ -67,6 +67,10 @@ export class TradingWebSocket {
 		this.createConnection();
 	}
 
+	getState(): ConnectionState {
+		return this.state;
+	}
+
 	disconnect() {
 		this.clearTimers();
 		this.isReconnect = false;
@@ -154,7 +158,9 @@ export class TradingWebSocket {
 
 		ws.onclose = (event) => {
 			this.stopHeartbeat();
-			if (event.code === 1000) {
+			// 1000 = intentional close, 1008 = policy violation (e.g. auth):
+			// retrying either would loop, so stay disconnected.
+			if (event.code === 1000 || event.code === 1008) {
 				this.isReconnect = false;
 				this.state = 'disconnected';
 			} else {
