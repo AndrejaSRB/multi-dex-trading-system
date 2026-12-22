@@ -6,7 +6,9 @@
 
 How I design real-time frontends that connect to multiple trading backends: streaming WebSocket data, recovery after dropped connections, and pluggable adapters so a new backend plugs in without touching the UI.
 
-**See it running:** [Live demo](https://defi-terminal-seven.vercel.app/) · [Source (Tegra)](https://github.com/AndrejaSRB/defi-terminal)
+> ### ▶ See it running: [Tegra](https://github.com/AndrejaSRB/defi-terminal)
+> The core patterns below (DEX adapters, WebSocket pipeline, reconnect recovery) running in a live, CI-tested trading terminal.
+> **[Open the live demo →](https://defi-terminal-seven.vercel.app/)** · [Source code](https://github.com/AndrejaSRB/defi-terminal) · [Tests](https://github.com/AndrejaSRB/defi-terminal#testing)
 
 This repository distills that system into design docs, diagrams, and small tested examples. It focuses on real-world constraints:
 - Multi-DEX integration (HyperLiquid, Solana, EVM)
